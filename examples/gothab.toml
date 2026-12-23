@@ -1,0 +1,210 @@
+# Example configuration replicating Gothab's public status page using the
+# generalized config-driven `statuspage` binary (all standard PromQL).
+
+[site]
+title = "Gothab Status"
+powered_by_name = "VictoriaMetrics"
+powered_by_url = "https://github.com/VictoriaMetrics/VictoriaMetrics"
+refresh_secs = 30
+# logo_path = "/opt/gothab-status/assets/logo.png"
+# favicon_ok_path = "/opt/gothab-status/assets/logo_check.png"
+# favicon_bad_path = "/opt/gothab-status/assets/logo_cross.png"
+
+[metrics]
+url = "http://127.0.0.1:8428"
+recorded_up_series = "gothab:service_up"
+k8s_namespace = "gothab"
+scrape_step_secs = 15
+timeline_retention_days = 366
+
+[metrics.subject_health]
+metrics = ["pg_up", "redis_up"]
+exporter_jobs = ["postgres-exporter", "valkey-exporter", "valkey-sentinel-exporter"]
+
+[deploys]
+metric = "gothab_deploy_info"
+label = "Deployments"
+selector = 'mode="up"'
+max_duration_secs = 7200
+recent_window_days = 30
+recent_default_days = 7
+
+[banner]
+admin_token_env = "GOTHAB_STATUS_ADMIN_TOKEN"
+linger_secs = 900
+max_stale_secs = 21600
+note_max_chars = 140
+
+[[groups]]
+name = "Application"
+icon = "⚡"
+
+  [[groups.services]]
+  slug = "website"
+  name = "Website"
+  jobs = ["gothab-website"]
+  deployments = ["gothab-frontend", "gothab-ssr"]
+
+    [[groups.services.signals]]
+    kind = "fresh_gauge"
+    result_expr = 'gothab_synthetic_result{service="website",check=~"shell|surfaces"}'
+    timestamp_expr = 'gothab_synthetic_last_success_timestamp_seconds{service="website",check=~"shell|surfaces"}'
+    budget_expr = 'gothab_synthetic_freshness_budget_seconds{service="website",check=~"shell|surfaces"}'
+    required_checks = ["shell", "surfaces"]
+    mode = "override"
+    fail_closed = false
+
+  [[groups.services]]
+  slug = "gothab-api"
+  name = "Gothab API"
+  jobs = ["gothab-server", "gothab-server-api"]
+  timeline_jobs = ["gothab-server"]
+  deployments = ["gothab-server", "gothab-server-api"]
+
+    [[groups.services.signals]]
+    kind = "probe"
+    expr = 'min(probe_success{job="gothab-public-api"})'
+    mode = "worst"
+    fail_closed = true
+
+    [[groups.services.signals]]
+    kind = "boolean_down"
+    expr = 'min(gothab_db_up{job=~"gothab-server(-api)?"})'
+    mode = "worst"
+    on_zero = "down"
+
+    [[groups.services.signals]]
+    kind = "boolean_down"
+    expr = 'min(gothab_db_writable{job=~"gothab-server(-api)?"})'
+    mode = "worst"
+    on_zero = "degraded"
+
+  [[groups.services]]
+  slug = "background-jobs"
+  name = "Background Jobs"
+  jobs = [
+    "gothab-worker",
+    "gothab-worker-core",
+    "gothab-worker-storage",
+    "gothab-worker-convergence",
+    "gothab-worker-compute",
+  ]
+  timeline_jobs = ["gothab-worker"]
+  deployments = [
+    "gothab-worker-core",
+    "gothab-worker-storage",
+    "gothab-worker-convergence",
+    "gothab-worker-compute",
+  ]
+
+    [[groups.services.signals]]
+    kind = "fresh_gauge"
+    result_expr = 'gothab_scheduler_required_jobs_health{job="gothab-worker-core"}'
+    timestamp_expr = 'gothab_scheduler_health_evaluation_timestamp_seconds{job="gothab-worker-core"}'
+    max_age_secs = 120
+    mode = "worst"
+    fail_closed = false
+
+    [[groups.services.signals]]
+    kind = "degrade_when_gt"
+    expr = "count(gothab:background_task_queue_stalled)"
+    threshold = 0.0
+
+  [[groups.services]]
+  slug = "webhooks"
+  name = "Webhooks"
+  jobs = ["gothab-webhook-dispatcher"]
+  deployments = ["gothab-webhook-dispatcher"]
+
+[[groups]]
+name = "Git & CI"
+icon = "📦"
+
+  [[groups.services]]
+  slug = "git-operations"
+  name = "Git Operations"
+  jobs = ["gothab-gitd"]
+  deployments = ["gothab-gitd"]
+
+    [[groups.services.signals]]
+    kind = "fresh_gauge"
+    result_expr = 'gothab_synthetic_result{service="git",check=~"advertise|clone"}'
+    timestamp_expr = 'gothab_synthetic_last_success_timestamp_seconds{service="git",check=~"advertise|clone"}'
+    budget_expr = 'gothab_synthetic_freshness_budget_seconds{service="git",check=~"advertise|clone"}'
+    required_checks = ["advertise", "clone"]
+    mode = "override"
+    fail_closed = false
+
+    [[groups.services.signals]]
+    kind = "degrade_when_gt"
+    expr = 'max(gothab_stranded_blobs_unresolved{job=~"gothab-server(-api)?"})'
+    threshold = 0.0
+
+  [[groups.services]]
+  slug = "autoscaling-runners"
+  name = "Autoscaling Runners"
+  jobs = ["gothab-autoscale"]
+  deployments = ["gothab-autoscale"]
+
+  [[groups.services]]
+  slug = "code-search"
+  name = "Code Search"
+  jobs = ["gothab-search"]
+  deployments = ["gothab-search"]
+
+    [[groups.services.signals]]
+    kind = "fresh_gauge"
+    result_expr = 'gothab_synthetic_result{service="search",check=~"content|symbol|negative"}'
+    timestamp_expr = 'gothab_synthetic_last_success_timestamp_seconds{service="search",check=~"content|symbol|negative"}'
+    budget_expr = 'gothab_synthetic_freshness_budget_seconds{service="search",check=~"content|symbol|negative"}'
+    required_checks = ["content", "symbol", "negative"]
+    mode = "override"
+    fail_closed = false
+
+[[groups]]
+name = "Agent Providers"
+icon = "🤖"
+
+  [[groups.services]]
+  slug = "claude-agent"
+  name = "Claude"
+  jobs = ["gothab-agent-claude"]
+  timeline_ordinal_expr = 'gothab_agent_provider_health{provider="claude"}'
+
+    [[groups.services.signals]]
+    kind = "ordinal"
+    expr = 'min(gothab_agent_provider_health{provider="claude"})'
+    mode = "override"
+    fail_closed = true
+
+  [[groups.services]]
+  slug = "codex-agent"
+  name = "Codex"
+  jobs = ["gothab-agent-codex"]
+  timeline_ordinal_expr = 'gothab_agent_provider_health{provider="codex"}'
+
+    [[groups.services.signals]]
+    kind = "ordinal"
+    expr = 'min(gothab_agent_provider_health{provider="codex"})'
+    mode = "override"
+    fail_closed = true
+
+[[groups]]
+name = "Infrastructure"
+icon = "🗄️"
+
+  [[groups.services]]
+  slug = "database"
+  name = "Database"
+  jobs = ["postgres-exporter"]
+
+  [[groups.services]]
+  slug = "cache"
+  name = "Cache"
+  jobs = ["valkey-exporter", "valkey-sentinel-exporter"]
+
+  [[groups.services]]
+  slug = "host-nodes"
+  name = "Servers"
+  jobs = ["node-exporter"]
+  policy = "fleet"

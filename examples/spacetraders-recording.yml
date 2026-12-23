@@ -1,0 +1,62 @@
+# Recording rules for SpaceTraders' public status page.
+#
+# Evaluate every 15s in vmalert (remote-written into vmsingle) or Prometheus.
+# Every service records `spacetraders:service_up{job="...", host="production"}`
+# as 0 or 1 so 30d / 90d / 1y uptime bars and 15s daily timelines run as fast
+# plain range-vector queries.
+groups:
+  - name: spacetraders-status-recording
+    interval: 15s
+    rules:
+      - record: spacetraders:service_up
+        labels: { job: spacetraders-api, host: production }
+        expr: |
+          min(probe_success{job="spacetraders-blackbox",app="api-server",check="up"})
+
+      - record: spacetraders:service_up
+        labels: { job: spacetraders-website, host: production }
+        expr: |
+          min(probe_success{job="spacetraders-blackbox",app="marketing",check="up"})
+
+      - record: spacetraders:service_up
+        labels: { job: spacetraders-dashboard, host: production }
+        expr: |
+          min(probe_success{job="spacetraders-blackbox",app="dashboard",check="up"})
+
+      - record: spacetraders:service_up
+        labels: { job: spacetraders-admin, host: production }
+        expr: |
+          min(probe_success{job="spacetraders-blackbox",app="admin-dashboard",check="up"})
+
+      # Internal Kubernetes signals (remote-written from st-orion Prometheus):
+      - record: spacetraders:service_up
+        labels: { job: spacetraders-postgres, host: production }
+        expr: |
+          (
+            max(kube_deployment_status_replicas_available{namespace="production",deployment="postgres"})
+            >= bool
+            max(kube_deployment_spec_replicas{namespace="production",deployment="postgres"})
+          )
+          * (max(kube_deployment_spec_replicas{namespace="production",deployment="postgres"}) > bool 0)
+
+      - record: spacetraders:service_up
+        labels: { job: spacetraders-redis, host: production }
+        expr: |
+          (
+            max(kube_deployment_status_replicas_available{namespace="production",deployment="redis"})
+            >= bool
+            max(kube_deployment_spec_replicas{namespace="production",deployment="redis"})
+          )
+          * (max(kube_deployment_spec_replicas{namespace="production",deployment="redis"}) > bool 0)
+
+      # CronJob health: healthy if a successful completion occurred within the last 10 minutes
+      # (api-background-jobs runs every 2m; admin-automated-reset-job runs every 1m).
+      - record: spacetraders:service_up
+        labels: { job: spacetraders-background-jobs, host: production }
+        expr: |
+          (time() - max(kube_cronjob_status_last_successful_time{namespace="production",cronjob="api-background-jobs"})) <= bool 600
+
+      - record: spacetraders:service_up
+        labels: { job: spacetraders-reset-job, host: production }
+        expr: |
+          (time() - max(kube_cronjob_status_last_successful_time{namespace="production",cronjob="admin-automated-reset-job"})) <= bool 600

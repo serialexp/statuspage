@@ -1,0 +1,130 @@
+# Example configuration for SpaceTraders (status.spacetraders.io).
+#
+# Pairs with `examples/spacetraders-recording.yml` evaluated by vmalert (or
+# Prometheus recording rules) against external blackbox probes + remote-written
+# kube-state-metrics from `st-orion`.
+
+[site]
+title = "SpaceTraders Status"
+powered_by_name = "VictoriaMetrics"
+powered_by_url = "https://github.com/VictoriaMetrics/VictoriaMetrics"
+refresh_secs = 30
+
+[metrics]
+url = "http://vmsingle:8428"
+recorded_up_series = "spacetraders:service_up"
+k8s_namespace = "production"
+scrape_step_secs = 15
+timeline_retention_days = 366
+
+[banner]
+admin_token_env = "STATUSPAGE_ADMIN_TOKEN"
+linger_secs = 900
+max_stale_secs = 21600
+note_max_chars = 140
+
+[[groups]]
+name = "Core API & Game"
+icon = "🚀"
+
+  [[groups.services]]
+  slug = "api"
+  name = "Game API"
+  jobs = ["spacetraders-api"]
+  deployments = ["api-server"]
+
+    # `/health` must always respond 200 — external reachability failure is Down.
+    [[groups.services.signals]]
+    kind = "probe"
+    expr = 'min(probe_success{job="spacetraders-blackbox",app="api-server",check="up"})'
+    mode = "worst"
+    fail_closed = true
+
+    # `/v2/` returns 503 during scheduled weekly resets while `/health` stays 200;
+    # surface that as Degraded rather than a hard outage when `/health` is green.
+    [[groups.services.signals]]
+    kind = "boolean_down"
+    expr = 'min(probe_success{job="spacetraders-blackbox",app="api-server",check="game"})'
+    mode = "worst"
+    on_zero = "degraded"
+    fail_closed = false
+
+  [[groups.services]]
+  slug = "background-jobs"
+  name = "Market & Background Jobs"
+  jobs = ["spacetraders-background-jobs"]
+  history_source = "persistent"
+
+    [[groups.services.signals]]
+    kind = "probe"
+    expr = 'min(spacetraders:service_up{job="spacetraders-background-jobs"})'
+    mode = "override"
+    fail_closed = false
+
+  [[groups.services]]
+  slug = "reset-scheduler"
+  name = "Weekly Reset Scheduler"
+  jobs = ["spacetraders-reset-job"]
+  history_source = "persistent"
+
+    [[groups.services.signals]]
+    kind = "probe"
+    expr = 'min(spacetraders:service_up{job="spacetraders-reset-job"})'
+    mode = "override"
+    fail_closed = false
+
+[[groups]]
+name = "Web & Portal"
+icon = "🌐"
+
+  [[groups.services]]
+  slug = "website"
+  name = "Website & Docs"
+  jobs = ["spacetraders-website"]
+  deployments = ["marketing"]
+
+    [[groups.services.signals]]
+    kind = "probe"
+    expr = 'min(probe_success{job="spacetraders-blackbox",app="marketing",check="up"})'
+    mode = "worst"
+    fail_closed = true
+
+  [[groups.services]]
+  slug = "account-portal"
+  name = "Account Portal"
+  jobs = ["spacetraders-dashboard"]
+  deployments = ["dashboard"]
+
+    [[groups.services.signals]]
+    kind = "probe"
+    expr = 'min(probe_success{job="spacetraders-blackbox",app="dashboard",check="up"})'
+    mode = "worst"
+    fail_closed = true
+
+  [[groups.services]]
+  slug = "admin-dashboard"
+  name = "Admin Dashboard"
+  jobs = ["spacetraders-admin"]
+  deployments = ["admin-dashboard"]
+
+    [[groups.services.signals]]
+    kind = "probe"
+    expr = 'min(probe_success{job="spacetraders-blackbox",app="admin-dashboard",check="up"})'
+    mode = "worst"
+    fail_closed = true
+
+[[groups]]
+name = "Data Stores"
+icon = "🗄️"
+
+  [[groups.services]]
+  slug = "postgres"
+  name = "PostgreSQL"
+  jobs = ["spacetraders-postgres"]
+  deployments = ["postgres"]
+
+  [[groups.services]]
+  slug = "redis"
+  name = "Redis"
+  jobs = ["spacetraders-redis"]
+  deployments = ["redis"]
