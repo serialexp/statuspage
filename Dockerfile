@@ -14,7 +14,9 @@ FROM debian:trixie-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd -r -u 10001 -s /usr/sbin/nologin statuspage
+    && useradd -r -u 10001 -s /usr/sbin/nologin statuspage \
+    && mkdir -p /var/lib/statuspage \
+    && chown statuspage:statuspage /var/lib/statuspage
 
 COPY --from=builder /src/target/release/statuspage /usr/local/bin/statuspage
 
