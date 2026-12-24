@@ -12,6 +12,7 @@ refresh_secs = 30
 
 [metrics]
 url = "http://vmsingle:8428"
+live_up_series = "spacetraders:service_up"
 recorded_up_series = "spacetraders:service_up"
 k8s_namespace = "production"
 scrape_step_secs = 15

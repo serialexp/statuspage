@@ -38,40 +38,37 @@ fn parse_cli_args(args: &[String]) -> anyhow::Result<CliArgs> {
 
     let mut i = 1;
     while i < args.len() {
-        match args[i].as_str() {
+        let arg = args[i].as_str();
+        let (flag, inline_val) = match arg.split_once('=') {
+            Some((k, v)) if k.starts_with("--") => (k, Some(v)),
+            _ => (arg, None),
+        };
+        let next_val = |i: &mut usize, name: &str| -> anyhow::Result<String> {
+            if let Some(v) = inline_val {
+                return Ok(v.to_string());
+            }
+            *i += 1;
+            let Some(val) = args.get(*i) else {
+                bail!("{name} requires a value");
+            };
+            Ok(val.clone())
+        };
+
+        match flag {
             "--config" | "-c" => {
-                i += 1;
-                let Some(val) = args.get(i) else {
-                    bail!("--config requires a path");
-                };
-                config = Some(PathBuf::from(val));
+                config = Some(PathBuf::from(next_val(&mut i, "--config")?));
             }
             "--listen" => {
-                i += 1;
-                let Some(val) = args.get(i) else {
-                    bail!("--listen requires an address");
-                };
-                listen = val.clone();
+                listen = next_val(&mut i, "--listen")?;
             }
             "--vm-url" => {
-                i += 1;
-                let Some(val) = args.get(i) else {
-                    bail!("--vm-url requires a URL");
-                };
-                vm_url = Some(val.clone());
+                vm_url = Some(next_val(&mut i, "--vm-url")?);
             }
             "--state-file" => {
-                i += 1;
-                let Some(val) = args.get(i) else {
-                    bail!("--state-file requires a path");
-                };
-                state_file = Some(PathBuf::from(val));
+                state_file = Some(PathBuf::from(next_val(&mut i, "--state-file")?));
             }
             "--banner-max-stale-secs" => {
-                i += 1;
-                let Some(val) = args.get(i) else {
-                    bail!("--banner-max-stale-secs requires an integer");
-                };
+                let val = next_val(&mut i, "--banner-max-stale-secs")?;
                 let parsed: u64 = val
                     .parse()
                     .with_context(|| format!("invalid --banner-max-stale-secs value {val:?}"))?;
@@ -80,16 +77,16 @@ fn parse_cli_args(args: &[String]) -> anyhow::Result<CliArgs> {
                 }
                 banner_max_stale_secs = Some(parsed);
             }
-            "--check-config" => {
+            "--check-config" if inline_val.is_none() => {
                 check_config = true;
             }
-            "--help" | "-h" => {
+            "--help" | "-h" if inline_val.is_none() => {
                 eprintln!(
                     "Usage: statuspage --config <path> [--listen <addr>] [--vm-url <url>] [--state-file <path>] [--banner-max-stale-secs <secs>] [--check-config]"
                 );
                 std::process::exit(0);
             }
-            unknown => bail!("unknown argument: {unknown}"),
+            _ => bail!("unknown argument: {arg}"),
         }
         i += 1;
     }

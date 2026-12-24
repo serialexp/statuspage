@@ -917,3 +917,108 @@ icon = "🚀"
         assert!(bar.0 < today_start);
     }
 }
+
+#[tokio::test]
+async fn live_up_series_allows_recorded_series_without_up_or_ksm() {
+    let today_start = now_unix() / DAY_SECS * DAY_SECS;
+
+    #[derive(serde::Deserialize)]
+    struct PromQuery {
+        query: String,
+    }
+
+    // Mock VM that ONLY serves `probe_success` and `spacetraders:service_up` —
+    // neither `up` nor `kube_deployment_*` exists.
+    let mock_vm = Router::new().route(
+        "/api/v1/query",
+        get(move |Query(q): Query<PromQuery>| async move {
+            let qstr = q.query;
+            let result = if qstr.contains("probe_success") {
+                json!([{"metric": {}, "value": [today_start as f64, "1"]}])
+            } else if qstr.contains("spacetraders:service_up")
+                && !qstr.contains("over_time")
+                && !qstr.contains("s]")
+            {
+                json!([{"metric": {"job": "spacetraders-api", "host": "production"}, "value": [today_start as f64, "1"]}])
+            } else if qstr.contains("avg_over_time") {
+                json!([{"metric": {"job": "spacetraders-api", "host": "production"}, "value": [today_start as f64, "100"]}])
+            } else if qstr.contains("count_over_time") {
+                json!([{"metric": {"job": "spacetraders-api", "host": "production"}, "value": [today_start as f64, "10"]}])
+            } else {
+                json!([])
+            };
+            (
+                StatusCode::OK,
+                Json(json!({"status": "success", "data": {"result": result}})),
+            )
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let vm_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, mock_vm).await.unwrap();
+    });
+
+    let cfg = Config::from_toml_str(&format!(
+        r#"
+[site]
+title = "SpaceTraders Status"
+
+[metrics]
+url = "http://{vm_addr}"
+live_up_series = "spacetraders:service_up"
+recorded_up_series = "spacetraders:service_up"
+k8s_namespace = "production"
+
+[[groups]]
+name = "Core"
+  [[groups.services]]
+  slug = "api"
+  name = "Game API"
+  jobs = ["spacetraders-api"]
+  deployments = ["api-server"]
+    [[groups.services.signals]]
+    kind = "probe"
+    expr = 'min(probe_success{{app="api-server",check="up"}})'
+    mode = "worst"
+    fail_closed = true
+"#
+    ))
+    .unwrap();
+
+    let state = Arc::new(AppState {
+        config: cfg,
+        assets: BrandingAssets::defaults(),
+        client: reqwest::Client::new(),
+        vm_url: format!("http://{vm_addr}"),
+        banner: Mutex::new(None),
+        admin_token: None,
+        state_file: None,
+        banner_max_stale_secs: 21_600,
+        page_cache: Mutex::new(None),
+        last_vm_snapshot: Mutex::new(None),
+        history_cache: Mutex::new(None),
+        timeline_cache: Mutex::new(TimelineCache::default()),
+    });
+
+    let app = router(state);
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/status")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(
+        &axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(body["status"], "up");
+    assert_eq!(body["services"][0]["status"], "up");
+}

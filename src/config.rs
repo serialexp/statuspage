@@ -91,6 +91,8 @@ fn default_refresh_secs() -> u64 {
 pub struct MetricsConfig {
     #[serde(default = "default_vm_url")]
     pub url: String,
+    #[serde(default = "default_live_up_series")]
+    pub live_up_series: String,
     #[serde(default = "default_recorded_up_series")]
     pub recorded_up_series: String,
     #[serde(default)]
@@ -113,6 +115,7 @@ impl Default for MetricsConfig {
     fn default() -> Self {
         Self {
             url: default_vm_url(),
+            live_up_series: default_live_up_series(),
             recorded_up_series: default_recorded_up_series(),
             k8s_namespace: None,
             scrape_step_secs: default_scrape_step_secs(),
@@ -142,6 +145,10 @@ impl MetricsConfig {
 
 fn default_vm_url() -> String {
     DEFAULT_VM_URL.to_string()
+}
+
+fn default_live_up_series() -> String {
+    "up".to_string()
 }
 
 fn default_recorded_up_series() -> String {
@@ -570,6 +577,15 @@ impl Config {
     pub fn validate(&self) -> anyhow::Result<()> {
         if self.site.title.trim().is_empty() {
             bail!("site.title must not be empty");
+        }
+        if self.metrics.live_up_series.trim().is_empty() {
+            bail!("metrics.live_up_series must not be empty");
+        }
+        if !is_valid_metric_name(&self.metrics.live_up_series) {
+            bail!(
+                "metrics.live_up_series {:?} is not a valid PromQL metric name",
+                self.metrics.live_up_series
+            );
         }
         if self.metrics.recorded_up_series.trim().is_empty() {
             bail!("metrics.recorded_up_series must not be empty");

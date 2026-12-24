@@ -113,7 +113,10 @@ pub async fn build_snapshot(
     let history_vm = SnapshotVmClient::new(client, vm_url, today_start, timeout);
 
     let job_filter = config.all_jobs_regex();
-    let up_query = format!(r#"max by (job, host) (up{{job=~"{job_filter}"}})"#);
+    let up_query = format!(
+        r#"max by (job, host) ({}{{job=~"{job_filter}"}})"#,
+        config.metrics.live_up_series
+    );
     let (uptime_query, uptime_count_query, daily_query, daily_count_query) =
         history_queries(&config.metrics.recorded_up_series, &job_filter);
 
