@@ -360,9 +360,11 @@ name = "Core"
     let day1 = 1_700_000_000 / DAY_SECS * DAY_SECS;
     let day2 = day1 + DAY_SECS;
 
+    let axis = vec![day1, day2];
     // Total outage right now: 0 ready out of 3 desired, empty `up`
-    let (rows, axis) = assemble_rows(
+    let rows = assemble_rows(
         &cfg,
+        &axis,
         vec![],
         vec![
             vec_sample(&[("job", "api-old"), ("host", "prod")], "100"),
@@ -391,7 +393,6 @@ name = "Core"
         &HashMap::new(),
     );
 
-    assert_eq!(axis, vec![day1, day2]);
     let svc = &rows[0].services[0];
     assert_eq!(svc.health, Health::Down);
     // Weighted 30d uptime: (100*900 + 50*100) / 1000 = 95.0
@@ -1021,4 +1022,61 @@ name = "Core"
     .unwrap();
     assert_eq!(body["status"], "up");
     assert_eq!(body["services"][0]["status"], "up");
+
+    // On a fresh instance with only today's data, `/` must still render all 30 days
+    // (29 grey "no data" bars + today's live green bar), not a single full-width bar.
+    let html_resp = router(Arc::new(AppState {
+        config: Config::from_toml_str(&format!(
+            r#"
+[site]
+title = "SpaceTraders Status"
+
+[metrics]
+url = "http://{vm_addr}"
+live_up_series = "spacetraders:service_up"
+recorded_up_series = "spacetraders:service_up"
+k8s_namespace = "production"
+
+[[groups]]
+name = "Core"
+  [[groups.services]]
+  slug = "api"
+  name = "Game API"
+  jobs = ["spacetraders-api"]
+  deployments = ["api-server"]
+    [[groups.services.signals]]
+    kind = "probe"
+    expr = 'min(probe_success{{app="api-server",check="up"}})'
+    mode = "worst"
+    fail_closed = true
+"#
+        ))
+        .unwrap(),
+        assets: BrandingAssets::defaults(),
+        client: reqwest::Client::new(),
+        vm_url: format!("http://{vm_addr}"),
+        banner: Mutex::new(None),
+        admin_token: None,
+        state_file: None,
+        banner_max_stale_secs: 21_600,
+        page_cache: Mutex::new(None),
+        last_vm_snapshot: Mutex::new(None),
+        history_cache: Mutex::new(None),
+        timeline_cache: Mutex::new(TimelineCache::default()),
+    }))
+    .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+    .await
+    .unwrap();
+    assert_eq!(html_resp.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        axum::body::to_bytes(html_resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    let nodata_count = html.matches(r#"class="bar nodata""#).count();
+    let perfect_count = html.matches(r#"class="bar perfect""#).count();
+    assert_eq!(nodata_count, 29, "expected 29 no-data bars on day 1");
+    assert_eq!(perfect_count, 1, "expected 1 green bar for today");
 }

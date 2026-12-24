@@ -11,7 +11,7 @@ use crate::model::{
 };
 use crate::signals::{EvaluatedSignal, apply_signal, evaluate_service_signals};
 use crate::vm::{
-    Fold, SnapshotVmClient, VmResult, append_vector_as_matrix, day_axis, fold_subject_health,
+    Fold, SnapshotVmClient, VmResult, append_vector_as_matrix, fold_subject_health,
     shift_matrix_timestamps, vm_deployment_map, vm_matrix_map, vm_vector_map,
 };
 
@@ -92,11 +92,24 @@ pub fn deploy_query_range(day_start: u64, now: u64, max_duration_secs: u64) -> (
     (from, until)
 }
 
+/// Build a fixed axis of `buckets` completed periods ending before the current
+/// period (e.g. 90 completed UTC days ending yesterday, or 52 completed weeks).
 pub fn fixed_history_axis(now: u64, buckets: usize, step: u64) -> Vec<u64> {
     let end_boundary = (now / step) * step;
     (0..buckets)
         .rev()
         .map(|idx| end_boundary.saturating_sub((idx as u64 + 1) * step))
+        .collect()
+}
+
+/// Build a fixed axis of `days` UTC days ending on today's UTC day start
+/// (inclusive): `[today_start - (days - 1) * DAY_SECS, ..., today_start]`.
+/// Days without observations render as "no data" instead of collapsing the strip.
+pub fn fixed_day_axis(evaluation_time: u64, days: usize) -> Vec<u64> {
+    let today_start = evaluation_time / DAY_SECS * DAY_SECS;
+    (0..days)
+        .rev()
+        .map(|offset| today_start.saturating_sub(offset as u64 * DAY_SECS))
         .collect()
 }
 
@@ -172,8 +185,10 @@ pub async fn build_snapshot(
         }
     }
 
-    let (rows, axis) = assemble_rows(
+    let axis = fixed_day_axis(evaluation_time, 30);
+    let rows = assemble_rows(
         config,
+        &axis,
         current,
         historical,
         historical_counts,
@@ -210,6 +225,7 @@ pub async fn build_snapshot(
 #[allow(clippy::too_many_arguments)]
 pub fn assemble_rows(
     config: &Config,
+    axis: &[u64],
     current: Vec<VmResult>,
     historical: Vec<VmResult>,
     historical_counts: Vec<VmResult>,
@@ -218,7 +234,7 @@ pub fn assemble_rows(
     desired: Vec<VmResult>,
     ready: Vec<VmResult>,
     evaluated_signals: &HashMap<String, Vec<EvaluatedSignal>>,
-) -> (Vec<GroupRows>, Vec<u64>) {
+) -> Vec<GroupRows> {
     let cur_map = vm_vector_map(current, Fold::Max);
     let uptime_map = vm_vector_map(historical, Fold::Max);
     let uptime_count_map = vm_vector_map(historical_counts, Fold::Max);
@@ -226,7 +242,6 @@ pub fn assemble_rows(
     let daily_count_matrix = vm_matrix_map(daily_counts, Fold::Max);
     let desired_map = vm_deployment_map(desired);
     let ready_map = vm_deployment_map(ready);
-    let axis = day_axis(&matrix);
 
     let mut groups_out = Vec::with_capacity(config.groups.len());
 
@@ -337,7 +352,7 @@ pub fn assemble_rows(
         }
     }
 
-    (groups_out, axis)
+    groups_out
 }
 
 pub async fn build_history_snapshot(
